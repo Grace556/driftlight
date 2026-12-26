@@ -1,53 +1,53 @@
-// Keyboard and pointer input. Held keys give a steering direction; one-shot presses (start or
-// restart, pause) are queued as bit flags and taken once by the loop, so a press between two
-// frames is never lost and never counted twice.
+// Keyboard and mouse state. Held keys live in `down`; keys pressed this frame live in `edges`
+// until main.js calls endFrame(), so one tap is one action.
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
+const CAPTURED = new Set([
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyM', 'KeyR', 'Enter',
+]);
 
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const CONFIRM = new Set(['Space', 'Enter']);
-const PAUSE = new Set(['KeyP', 'Escape']);
+export function createInput(canvas) {
+  const down = new Set();
+  const edges = new Set();
+  let clicked = false;
 
-export function createInput(target) {
-  let left = false;
-  let right = false;
-  let actions = 0;
-
-  window.addEventListener('keydown', (event) => {
-    if (LEFT.has(event.code)) left = true;
-    else if (RIGHT.has(event.code)) right = true;
-    else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else return;
-    event.preventDefault();
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (CAPTURED.has(e.code)) e.preventDefault();
+    if (e.repeat) return;
+    down.add(e.code);
+    edges.add(e.code);
   });
-  window.addEventListener('keyup', (event) => {
-    if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
-  window.addEventListener('blur', () => {
-    left = false;
-    right = false;
-  });
-  target.addEventListener('pointerdown', () => {
-    actions |= ACTION_CONFIRM;
+  window.addEventListener('keyup', (e) => down.delete(e.code));
+  window.addEventListener('blur', () => down.clear());
+  canvas.addEventListener('pointerdown', () => {
+    clicked = true;
+    edges.add('Pointer');
   });
 
+  const on = (...codes) => codes.some((c) => down.has(c));
   return {
-    /** -1 for left, 1 for right, 0 for neither or both. */
-    direction() {
-      return (right ? 1 : 0) - (left ? 1 : 0);
+    isDown: on,
+    pressed: (...codes) => codes.some((c) => edges.has(c)),
+    /** True once per click/tap; clears the flag. */
+    takeClick() {
+      const c = clicked;
+      clicked = false;
+      return c;
     },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
+    /** Screen-plane movement from WASD and the arrow keys, length <= 1. */
+    axis() {
+      let x = 0;
+      let y = 0;
+      if (on('KeyA', 'ArrowLeft')) x -= 1;
+      if (on('KeyD', 'ArrowRight')) x += 1;
+      if (on('KeyW', 'ArrowUp')) y -= 1;
+      if (on('KeyS', 'ArrowDown')) y += 1;
+      const len = Math.hypot(x, y);
+      return len > 0 ? { x: x / len, y: y / len } : { x: 0, y: 0 };
+    },
+    endFrame() {
+      edges.clear();
     },
   };
 }
