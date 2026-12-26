@@ -1,18 +1,17 @@
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// DRIFTLIGHT entry program (Node 22.18+, standard library only). The game is this directory's
+// game/ folder: an open-world island of 192x144 tiles (Harbor's Rest, a chain of six landmarks,
+// travel on foot, by car and by boat) as static ES modules a desktop browser loads offline.
+// This program hands the entry in. It copies game/ and screenshots/ from beside this file into
+// the output directory, then writes dossier.json, the summary the judge reads, with the vendored
+// make.fun library.
 //
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// Run it:           mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+// Play it locally:  node serve.ts   (then open http://localhost:8080)
+//
+// Each run starts from a clean copy: the output's game/ and screenshots/ are removed before they
+// are copied again, so a file deleted from the repository does not linger in out/.
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,9 +22,42 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 mkdirSync(out, { recursive: true });
+for (const tree of ['game', 'screenshots']) rmSync(join(out, tree), { recursive: true, force: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+
+// The judge reads the screenshots and expects a long side up to 1280 pixels and a short side from
+// 480: print each one's size from its PNG header and warn about any image outside that window.
+
+type ShotSize = { name: string; bytes: number; width: number; height: number };
+
+function pngSize(path: string): { width: number; height: number } {
+  // PNG: an 8-byte signature, then the IHDR chunk; width and height are big-endian u32s at 16 and 20.
+  const head = Buffer.alloc(24);
+  const fd = openSync(path, 'r');
+  try {
+    readSync(fd, head, 0, 24, 0);
+  } finally {
+    closeSync(fd);
+  }
+  return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
+}
+
+function describeShots(dir: string): ShotSize[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => /\.png$/i.test(name))
+    .sort()
+    .map((name) => ({ name, bytes: lstatSync(join(dir, name)).size, ...pngSize(join(dir, name)) }));
+}
+
+for (const shot of describeShots(join(out, 'screenshots'))) {
+  console.log(`screenshots: ${shot.name} ${shot.width}x${shot.height}, ${shot.bytes.toLocaleString('en-US')} bytes`);
+  if (Math.max(shot.width, shot.height) > 1280 || Math.min(shot.width, shot.height) < 480) {
+    console.warn(`main.ts: screenshots/${shot.name} is ${shot.width}x${shot.height}; the judge expects a long side up to 1280 and a short side from 480`);
+  }
+}
 
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
